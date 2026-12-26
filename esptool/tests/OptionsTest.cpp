@@ -91,14 +91,13 @@ TEST_CASE("ParseOptions accepts every string flag as a following token") {
       L"refs",      L"--dll",        L"esp.dll", L"--rules",
       L"rules.xml", L"--log",        L"log.txt", L"--pipe",
       L"pipe-a",    L"--service",    L"svc-a",   L"--level",
-      L"debug",     L"--target",     L"sel",     L"--permission",
-      L"full",      L"--guid",       L"{guid}",  L"--kind",
-      L"file",      L"--pid",        L"self",    L"--tid",
-      L"4",         L"--path",       L"C:\\tmp", L"--file-id",
-      L"aabb",      L"--volume",     L"{vol}",   L"--stream",
-      L":s",        L"--name",       L"Default", L"--event-id",
-      L"9",         L"--properties", L"1,2",     L"--supported",
-      L"3",
+      L"debug",     L"--permission", L"full",    L"--guid",
+      L"{guid}",    L"--kind",       L"file",    L"--pid",
+      L"self",      L"--tid",        L"4",       L"--path",
+      L"C:\\tmp",   L"--file-id",    L"aabb",    L"--volume",
+      L"{vol}",     L"--stream",     L":s",      L"--name",
+      L"Default",   L"--event-id",   L"9",       L"--properties",
+      L"1,2",       L"--supported",  L"3",
   });
   CHECK(out.command == "refs");
   CHECK(out.dll_path == "esp.dll");
@@ -107,7 +106,6 @@ TEST_CASE("ParseOptions accepts every string flag as a following token") {
   CHECK(out.pipe_name == "pipe-a");
   CHECK(out.service_name == "svc-a");
   CHECK(out.level == "debug");
-  CHECK(out.target == "sel");
   CHECK(out.permission == "full");
   CHECK(out.guid == "{guid}");
   CHECK(out.kind == "file");
@@ -132,7 +130,6 @@ TEST_CASE("ParseOptions accepts every string flag in equals form") {
       L"--pipe=pipe-b",
       L"--service=svc-b",
       L"--level=warn",
-      L"--target=other",
       L"--permission=restricted",
       L"--guid=id2",
       L"--kind=reg",
@@ -154,7 +151,6 @@ TEST_CASE("ParseOptions accepts every string flag in equals form") {
   CHECK(out.pipe_name == "pipe-b");
   CHECK(out.service_name == "svc-b");
   CHECK(out.level == "warn");
-  CHECK(out.target == "other");
   CHECK(out.permission == "restricted");
   CHECK(out.guid == "id2");
   CHECK(out.kind == "reg");
@@ -281,11 +277,11 @@ TEST_CASE(
 
 TEST_CASE("ParseOptions rejects a missing value for every string flag") {
   const wchar_t* flags[] = {
-      L"--dll",        L"--rules", L"--log",      L"--pipe",
-      L"--service",    L"--level", L"--target",   L"--permission",
-      L"--guid",       L"--kind",  L"--pid",      L"--tid",
-      L"--path",       L"--file-id", L"--volume", L"--stream",
-      L"--name",       L"--event-id", L"--properties", L"--supported",
+      L"--dll",        L"--rules",      L"--log",      L"--pipe",
+      L"--service",    L"--level",      L"--permission", L"--guid",
+      L"--kind",       L"--pid",        L"--tid",      L"--path",
+      L"--file-id",    L"--volume",     L"--stream",   L"--name",
+      L"--event-id",   L"--properties", L"--supported",
   };
   for (const wchar_t* flag : flags) {
     MustReject({flag}, std::string("missing value for ") + ToUtf8(flag));
@@ -308,9 +304,11 @@ TEST_CASE("ParseOptions rejects an invalid count") {
              "invalid value for --duration: 0x100000000");
 }
 
-TEST_CASE("ParseOptions rejects an unknown option") {
+TEST_CASE("ParseOptions rejects an unknown option including removed --target") {
   MustReject({L"--not-a-flag"}, "unknown option: --not-a-flag");
   MustReject({L"status", L"-x"}, "unknown option: -x");
+  MustReject({L"status", L"--target", L"sel"}, "unknown option: --target");
+  MustReject({L"status", L"--target=other"}, "unknown option: --target=other");
 }
 
 TEST_CASE("ParseOptions treats a lone dash as a non-flag token") {
@@ -365,21 +363,56 @@ TEST_CASE("ParseOptions rejects mutually exclusive option pairs") {
              "cannot specify both --no-hop and --force-hop");
 }
 
-TEST_CASE("ParseOptions validates --permission values") {
+TEST_CASE("ParseOptions validates --permission values strictly as 1|2|none") {
   MustReject({L"connect", L"--permission", L"invalid-perm"},
              "invalid value for --permission: invalid-perm");
+  MustReject({L"connect", L"--permission", L"abcd"},
+             "invalid value for --permission: abcd");
+  MustReject({L"connect", L"--permission", L"mvi"},
+             "invalid value for --permission: mvi");
+  MustReject({L"connect", L"--permission", L"0x4D564900"},
+             "invalid value for --permission: 0x4D564900");
+  MustReject({L"connect", L"--permission", L"10000000"},
+             "invalid value for --permission: 10000000");
+  MustReject({L"connect", L"--permission", L"0"},
+             "invalid value for --permission: 0");
+  MustReject({L"connect", L"--permission", L"3"},
+             "invalid value for --permission: 3");
 
   const Options full = MustParse({L"connect", L"--permission", L"full"});
   CHECK(full.permission == "full");
+  CHECK_FALSE(full.permission_none);
 
   const Options restr = MustParse({L"connect", L"--permission", L"restricted"});
   CHECK(restr.permission == "restricted");
 
-  const Options abcd = MustParse({L"connect", L"--permission", L"abcd"});
-  CHECK(abcd.permission == "abcd");
+  const Options mon = MustParse({L"connect", L"--permission", L"monitoring"});
+  CHECK(mon.permission == "monitoring");
 
-  const Options num = MustParse({L"connect", L"--permission", L"10000000"});
-  CHECK(num.permission == "10000000");
+  const Options p1 = MustParse({L"connect", L"--permission", L"1"});
+  CHECK(p1.permission == "1");
+
+  const Options p2 = MustParse({L"connect", L"--permission", L"2"});
+  CHECK(p2.permission == "2");
+
+  const Options none_opt = MustParse({L"connect", L"--permission", L"none"});
+  CHECK(none_opt.permission == "none");
+  CHECK(none_opt.permission_none);
+}
+
+TEST_CASE("ParseOptions validates --level values fail-closed and tracks log_set") {
+  MustReject({L"status", L"--level", L"invalid"},
+             "invalid value for --level: invalid");
+  MustReject({L"status", L"--level=abcd"},
+             "invalid value for --level: abcd");
+
+  const Options info = MustParse({L"status", L"--level", L"INFO"});
+  CHECK(info.level == "INFO");
+  CHECK_FALSE(info.log_set);
+
+  const Options empty_log = MustParse({L"status", L"--log="});
+  CHECK(empty_log.log_set);
+  CHECK(empty_log.log_path.empty());
 }
 
 TEST_CASE("EvaluateTrustPlan decision table covers all matrix branches") {
@@ -553,5 +586,362 @@ TEST_CASE("EvaluateTrustPlan decision table covers all matrix branches") {
     opt_worker.force_provision = true;
     REQUIRE(EvaluateTrustPlan(opt_worker, ctx, plan, err));
     CHECK_FALSE(plan.child_required);
+  }
+}
+
+TEST_CASE("ParseOptions and CommandNeedsWorker cover Phase-3 RC-07 CLI flags and subcommands") {
+  using esptool::cli::CommandNeedsWorker;
+
+  const Options mp = MustParse({
+      L"match-pattern",
+      L"--pattern",
+      L"*\\cmd.exe",
+      L"--input",
+      L"C:\\Windows\\System32\\CMD.EXE",
+      L"--ignore-case",
+      L"--json",
+  });
+  CHECK(mp.command == "match-pattern");
+  CHECK(mp.pattern_set);
+  CHECK(mp.input_set);
+  CHECK(mp.pattern == "*\\cmd.exe");
+  CHECK(mp.pattern_input == "C:\\Windows\\System32\\CMD.EXE");
+  CHECK(mp.ignore_case);
+  CHECK_FALSE(CommandNeedsWorker(mp));
+
+  const Options q = MustParse({
+      L"queues",
+      L"--clear-queue",
+      L"--mvi-guid={4d564900-2222-3333-4444-555555555555}",
+      L"--state-callback=50:1",
+  });
+  CHECK(q.command == "queues");
+  CHECK(q.clear_queue);
+  CHECK(q.mvi_guid_requested);
+  CHECK(q.mvi_guid == "{4d564900-2222-3333-4444-555555555555}");
+  CHECK(q.state_callback == "50:1");
+  CHECK(CommandNeedsWorker(q));
+
+  // Bare --mvi-guid flag (e.g. `trust --mvi-guid --no-provision`) does not consume `--no-provision`!
+  const Options bare_mvi =
+      MustParse({L"trust", L"--mvi-guid", L"--no-provision"});
+  CHECK(bare_mvi.command == "trust");
+  CHECK(bare_mvi.mvi_guid_requested);
+  CHECK(bare_mvi.mvi_guid.empty());
+  CHECK(bare_mvi.no_provision);
+
+  // Non-0x4D564900 GUID passed to --mvi-guid is rejected fail-closed!
+  MustReject({L"trust", L"--mvi-guid={11111111-2222-3333-4444-555555555555}"},
+             "--mvi-guid requires ClientGuid.Data1 == 0x4D564900 (got 0x11111111)");
+
+  // --collection-lifetime sets collection_lifetime_set, --no-elevate, --worker-stage, and --ifeo-tag:
+  const Options p4 = MustParse({
+      L"collections",
+      L"--collection-lifetime=3",
+      L"--no-elevate",
+      L"--worker-stage=stage2",
+      L"--ifeo-tag=esptool_ut.exe:clear",
+  });
+  CHECK(p4.collection_lifetime == 3);
+  CHECK(p4.collection_lifetime_set);
+  CHECK(p4.no_elevate);
+  CHECK(p4.worker);
+  CHECK(p4.worker_stage == "stage2");
+  CHECK(p4.ifeo_tag == "esptool_ut.exe:clear");
+
+  // Retail (!testsigning) MVI XOR Permissions==2 gate:
+  {
+    using esptool::cli::EvaluateTrustPlan;
+    using esptool::cli::ProvisioningContext;
+    using esptool::cli::TrustPlan;
+    using esptool::cli::ValidateRetailMviGate;
+
+    ProvisioningContext retail_ctx;
+    retail_ctx.test_signing = false;
+    retail_ctx.is_ppl = false;
+    retail_ctx.probe_ok = true;
+
+    Options bad_mvi =
+        MustParse({L"connect", L"--mvi-guid", L"--permission", L"monitoring"});
+    TrustPlan plan;
+    std::string err;
+    REQUIRE(EvaluateTrustPlan(bad_mvi, retail_ctx, plan, err));
+    CHECK_FALSE(ValidateRetailMviGate(bad_mvi, retail_ctx, plan, err));
+    CHECK(err.find("0x4D564900") != std::string::npos);
+
+    Options ok_mvi =
+        MustParse({L"connect", L"--mvi-guid", L"--permission", L"full"});
+    REQUIRE(EvaluateTrustPlan(ok_mvi, retail_ctx, plan, err));
+    CHECK(ValidateRetailMviGate(ok_mvi, retail_ctx, plan, err));
+
+    // Default AM-PPL (effective_perm == 2 without explicit --permission) on !testsigning:
+    ProvisioningContext retail_ppl_ctx;
+    retail_ppl_ctx.test_signing = false;
+    retail_ppl_ctx.is_ppl = true;
+    retail_ppl_ctx.probe_ok = true;
+
+    Options ppl_default = MustParse({L"connect"});
+    REQUIRE(EvaluateTrustPlan(ppl_default, retail_ppl_ctx, plan, err));
+    CHECK_FALSE(ValidateRetailMviGate(ppl_default, retail_ppl_ctx, plan, err));
+
+    Options ppl_with_mvi = MustParse({L"connect", L"--mvi-guid"});
+    REQUIRE(EvaluateTrustPlan(ppl_with_mvi, retail_ppl_ctx, plan, err));
+    CHECK(ValidateRetailMviGate(ppl_with_mvi, retail_ppl_ctx, plan, err));
+
+    // XML <client guid="..."/> MVI vs non-MVI checks:
+    esptool::esp::Guid xml_mvi{};
+    xml_mvi.data1 = esptool::ppl::kMviClientGuidData1;
+    esptool::esp::Guid xml_non_mvi{};
+    xml_non_mvi.data1 = 0x11223344u;
+
+    Options rules_opt = MustParse({L"rules", L"--rules", L"sample.xml"});
+    REQUIRE(EvaluateTrustPlan(rules_opt, retail_ppl_ctx, plan, err));
+    CHECK(ValidateRetailMviGate(rules_opt, retail_ppl_ctx, plan, err, &xml_mvi));
+    CHECK_FALSE(
+        ValidateRetailMviGate(rules_opt, retail_ppl_ctx, plan, err, &xml_non_mvi));
+
+    REQUIRE(EvaluateTrustPlan(rules_opt, retail_ctx, plan, err));
+    CHECK_FALSE(
+        ValidateRetailMviGate(rules_opt, retail_ctx, plan, err, &xml_mvi));
+    CHECK(ValidateRetailMviGate(rules_opt, retail_ctx, plan, err, &xml_non_mvi));
+  }
+
+  const Options caps = MustParse({L"capabilities", L"--event=ProcessCreate"});
+  CHECK(caps.command == "capabilities");
+  CHECK(caps.event_filter == "ProcessCreate");
+  CHECK(CommandNeedsWorker(caps));
+
+  const Options cls = MustParse({L"clients", L"--connected", L"--descriptor"});
+  CHECK(cls.connected);
+  CHECK(cls.descriptor);
+  CHECK(CommandNeedsWorker(cls));
+
+  const Options rem = MustParse({L"remove-rules", L"--lifetime=2", L"--all-client"});
+  CHECK(rem.lifetime_set);
+  CHECK(rem.collection_lifetime == 2);
+  CHECK(rem.all_client);
+
+  const Options ctx_custom = MustParse({
+      L"refs", L"filestream", L"--path", L"C:\\temp\\sample.dat",
+      L"--context-set", L"--context-key", L"1", L"--context-value",
+      L"0x57455350", L"--context-lifetime", L"boot-session",
+  });
+  CHECK(ctx_custom.context_set);
+  CHECK(ctx_custom.context_key == "1");
+  CHECK(ctx_custom.context_value == "0x57455350");
+  CHECK(ctx_custom.context_lifetime == "boot-session");
+
+  const Options mon_zero =
+      MustParse({L"monitor", L"--rules", L"r.xml", L"--expect-zero"});
+  CHECK(mon_zero.expect_zero);
+  CHECK_FALSE(mon_zero.allow_zero);
+
+  MustReject({L"monitor", L"--expect-zero", L"--allow-zero"},
+             "cannot specify both --expect-zero and --allow-zero");
+  MustReject({L"refs", L"file", L"--context-set", L"--context-remove"},
+             "cannot specify both --context-set and --context-remove");
+}
+
+TEST_CASE("G-16/G-17/G-18/G-20: ParseOptions and Usage cover context, collection, queue, and IPC subcommand flags") {
+  // G-16: context value types (string, binary, int), ops, and transforms
+  {
+    const Options str_ctx = MustParse({
+        L"context",
+        L"--context-key",
+        L"7",
+        L"--context-value-type",
+        L"string",
+        L"--context-value",
+        L"hello world",
+        L"--context-op",
+        L"create-if-not-found",
+        L"--context-lifetime",
+        L"boot-session",
+    });
+    CHECK(str_ctx.context_key == "7");
+    CHECK(str_ctx.context_value_type == "string");
+    CHECK(str_ctx.context_value == "hello world");
+    CHECK(str_ctx.context_op == "create-if-not-found");
+    CHECK(str_ctx.context_lifetime == "boot-session");
+
+    const Options bin_ctx = MustParse({
+        L"context",
+        L"--context-key=9",
+        L"--context-value-type=binary",
+        L"--context-value=de ad be ef",
+        L"--context-op=create",
+    });
+    CHECK(bin_ctx.context_value_type == "binary");
+    CHECK(bin_ctx.context_value == "de ad be ef");
+
+    const Options mod_ctx = MustParse({
+        L"context",
+        L"--context-key=3",
+        L"--context-op=modify",
+        L"--context-transform=div",
+        L"--context-value=5",
+    });
+    CHECK(mod_ctx.context_op == "modify");
+    CHECK(mod_ctx.context_transform == "div");
+    CHECK(mod_ctx.context_value == "5");
+
+    MustReject({L"context", L"--context-value-type", L"float"},
+               "invalid value for --context-value-type: float");
+    MustReject({L"context", L"--context-op", L"upsert"},
+               "invalid value for --context-op: upsert");
+    MustReject({L"context", L"--context-transform", L"pow"},
+               "invalid value for --context-transform: pow");
+    MustReject({L"context", L"--context-value-type", L"binary",
+                L"--context-value", L"abc"},
+               "invalid value for --context-value: abc");
+  }
+
+  // G-17: collection flags (string flags, no-pattern-match, case-sensitive, repeatable add/remove)
+  {
+    const Options col = MustParse({
+        L"collections",
+        L"--type",
+        L"1",
+        L"--collection-lifetime",
+        L"2",
+        L"--collection-string-flags",
+        L"1",
+        L"--no-pattern-match",
+        L"--case-sensitive",
+        L"--collection-add",
+        L"-42",
+        L"--collection-add=100",
+        L"--collection-remove",
+        L"-1",
+        L"--replace-all",
+    });
+    CHECK(col.collection_type == 1u);
+    CHECK(col.collection_lifetime == 2u);
+    CHECK(col.collection_string_flags == 1u);
+    CHECK(col.collection_string_flags_set);
+    CHECK(col.no_pattern_match);
+    CHECK(col.case_sensitive);
+    CHECK(col.replace_all);
+    REQUIRE(col.collection_add.size() == 2);
+    CHECK(col.collection_add[0] == "-42");
+    CHECK(col.collection_add[1] == "100");
+    REQUIRE(col.collection_remove.size() == 1);
+    CHECK(col.collection_remove[0] == "-1");
+
+    MustReject({L"collections", L"--collection-string-flags", L"4"},
+               "invalid value for --collection-string-flags: 4");
+  }
+
+  // G-18: queue tuning flags (--queue-guid, --max-workers, --queue-buffers)
+  {
+    const Options q = MustParse({
+        L"monitor",
+        L"--rules",
+        L"r.xml",
+        L"--queue-guid",
+        L"{11223344-5566-7788-99AA-BBCCDDEEFF00}",
+        L"--max-workers",
+        L"4",
+        L"--queue-buffers",
+        L"8",
+    });
+    CHECK(q.queue_guid == "{11223344-5566-7788-99AA-BBCCDDEEFF00}");
+    CHECK(q.max_workers == 4u);
+    CHECK(q.max_workers_set);
+    CHECK(q.queue_buffers == 8u);
+    CHECK(q.queue_buffers_set);
+
+    MustReject({L"monitor", L"--queue-buffers", L"0"},
+               "invalid value for --queue-buffers: 0");
+  }
+
+  // G-20: Usage() lists all 25 ipc subcommands including enable-rule, disable-rule, delete-rule
+  {
+    const std::string usage = esptool::cli::Usage();
+    const std::size_t ipc_pos = usage.find("ipc <subcmd>");
+    REQUIRE(ipc_pos != std::string::npos);
+    const std::string ipc_block = usage.substr(ipc_pos, 400);
+    CHECK(ipc_block.find("enable-rule") != std::string::npos);
+    CHECK(ipc_block.find("disable-rule") != std::string::npos);
+    CHECK(ipc_block.find("delete-rule") != std::string::npos);
+    // CA-L12: Usage() documents --raw-exit.
+    CHECK(usage.find("--raw-exit") != std::string::npos);
+  }
+}
+
+TEST_CASE("CA-H06, CA-H19(4), CA-M13: Bool flag value parsing, --clear-attribute trust plan, and retail MVI gate") {
+  using esptool::cli::EvaluateTrustPlan;
+  using esptool::cli::ProvisioningContext;
+  using esptool::cli::TrustPlan;
+  using esptool::cli::ValidateRetailMviGate;
+
+  // CA-H06: explicit =false/=0 disables bool flags; =true/=1 enables; invalid rejected.
+  {
+    const Options f1 =
+        MustParse({L"status", L"--json=false", L"--iocp=0", L"--worker=false"});
+    CHECK_FALSE(f1.json);
+    CHECK_FALSE(f1.iocp);
+    CHECK_FALSE(f1.worker);
+
+    const Options t1 = MustParse({L"status", L"--json=true", L"--iocp=1"});
+    CHECK(t1.json);
+    CHECK(t1.iocp);
+
+    const Options override_off = MustParse({L"status", L"--json", L"--json=0"});
+    CHECK_FALSE(override_off.json);
+
+    MustReject({L"status", L"--json=bogus"}, "invalid value for --json: bogus");
+    MustReject({L"monitor", L"--iocp=no"}, "invalid value for --iocp: no");
+    MustReject({L"status", L"-v=maybe"}, "invalid value for -v: maybe");
+    MustReject({L"status", L"--worker=2"}, "invalid value for --worker: 2");
+  }
+
+  // CA-M13(a): --force-provision --permission none is contradictory and rejected.
+  MustReject({L"connect", L"--force-provision", L"--permission", L"none"},
+             "cannot specify both --force-provision and --permission none");
+
+  // CA-H19(4): --clear-attribute forces child_required and re-stamps when paired with --permission.
+  {
+    Options clear_only = MustParse({L"connect", L"--clear-attribute"});
+    ProvisioningContext ctx;
+    ctx.test_signing = true;
+    ctx.is_ppl = false;
+    ctx.attribute_present = false;
+    TrustPlan plan;
+    std::string err;
+    REQUIRE(EvaluateTrustPlan(clear_only, ctx, plan, err));
+    CHECK(plan.child_required);
+
+    Options clear_and_stamp = MustParse(
+        {L"connect", L"--clear-attribute", L"--permission", L"full"});
+    ProvisioningContext retail_existing;
+    retail_existing.test_signing = false;
+    retail_existing.is_ppl = false;
+    retail_existing.attribute_present = true;
+    retail_existing.attribute_permission = esptool::ppl::kWespPermissionFull;
+    REQUIRE(EvaluateTrustPlan(clear_and_stamp, retail_existing, plan, err));
+    CHECK(plan.stamp_needed);
+    CHECK(plan.child_required);
+  }
+
+  // CA-M13(b): Retail MVI gate sees inherited attribute_permission==2 under --permission none.
+  {
+    ProvisioningContext retail_has_full;
+    retail_has_full.test_signing = false;
+    retail_has_full.is_ppl = false;
+    retail_has_full.attribute_present = true;
+    retail_has_full.attribute_permission = esptool::ppl::kWespPermissionFull;
+    retail_has_full.probe_ok = true;
+
+    Options none_no_mvi = MustParse({L"connect", L"--permission", L"none"});
+    TrustPlan plan;
+    std::string err;
+    REQUIRE(EvaluateTrustPlan(none_no_mvi, retail_has_full, plan, err));
+    CHECK_FALSE(ValidateRetailMviGate(none_no_mvi, retail_has_full, plan, err));
+
+    Options none_with_mvi =
+        MustParse({L"connect", L"--permission", L"none", L"--mvi-guid"});
+    REQUIRE(EvaluateTrustPlan(none_with_mvi, retail_has_full, plan, err));
+    CHECK(ValidateRetailMviGate(none_with_mvi, retail_has_full, plan, err));
   }
 }

@@ -47,6 +47,9 @@ template <typename T>
                                         std::size_t offset,
                                         const std::byte** out,
                                         NotifyReadableFn readable) noexcept {
+  if (out == nullptr) {
+    return false;
+  }
   std::uint64_t value = 0;
   if (!ReadPod(base, offset, &value, readable)) {
     return false;
@@ -68,6 +71,12 @@ template <typename T>
 
 inline void WriteU32At(void* bytes, std::size_t offset,
                        std::uint32_t value) noexcept {
+  std::memcpy(static_cast<std::uint8_t*>(bytes) + offset, &value,
+              sizeof(value));
+}
+
+inline void WriteU64At(void* bytes, std::size_t offset,
+                       std::uint64_t value) noexcept {
   std::memcpy(static_cast<std::uint8_t*>(bytes) + offset, &value,
               sizeof(value));
 }
